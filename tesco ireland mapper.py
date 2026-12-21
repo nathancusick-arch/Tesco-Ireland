@@ -22,8 +22,9 @@ from openpyxl.utils.datetime import (
 )
 
 
-# Version 1.5.4 maps the new Dot Com question into the existing report layout.
-APP_VERSION = "1.5.4"
+# Version 1.5.5 always names reports "Test Purchase Report YYYY YYYY (Week N).xlsx",
+# whatever the uploaded filename looks like.
+APP_VERSION = "1.5.5"
 
 
 ALCOHOL = "Alcohol"
@@ -1546,45 +1547,44 @@ def map_whoosh_row(row):
     ]
 
 
+REPORT_WEEK_PATTERN = (
+    r"(?<![A-Za-z])\(?\s*Week\s*(?:\d+|X+)(?!\d)\s*(?:Including\s+CNC)?\s*\)?"
+)
+
+
 def updated_report_filename(original_name, reporting_week, reporting_years):
+    """Return a name like "Test Purchase Report 2026 2027 (Week 42).xlsx".
+
+    The output always uses spaces, "YYYY YYYY" and "(Week N)", whatever the
+    uploaded name looked like (underscores, "Week 41" without brackets,
+    "Including CNC", or a browser copy marker such as "(1)").
+    """
     name = PurePosixPath(original_name or "report.xlsx").name
-    if not name.lower().endswith(".xlsx"):
-        name += ".xlsx"
-    stem = name[:-5]
+    stem = name[:-5] if name.lower().endswith(".xlsx") else name
+    stem = re.sub(r"[\s_]+", " ", stem).strip()
 
-    year_label = f"{reporting_years[0]} {reporting_years[1]}"
-    stem, year_count = REPORT_YEAR_PATTERN.subn(year_label, stem, count=1)
-
-    replacement = f"(Week {reporting_week})"
-    updated, count = re.subn(
-        r"\(\s*Week\s*(?:\d+|X+)\s*(?:Including\s+CNC)?\s*\)",
-        replacement,
+    # Drop duplicate-download markers that follow the week, e.g. "(Week 41) (1)".
+    stem = re.sub(
+        rf"({REPORT_WEEK_PATTERN})(?:\s*\(\d+\)|\s+\d+|\s*-\s*Copy)+$",
+        r"\1",
         stem,
         flags=re.I,
     )
-    if count == 0:
-        updated, count = re.subn(
-            r"\bWeek\s*(?:\d+|X+)\b(?:\s+Including\s+CNC)?",
-            f"Week {reporting_week}",
-            stem,
-            flags=re.I,
-        )
-    if count == 0:
-        updated = f"{stem} {replacement}"
 
+    year_label = f"{reporting_years[0]} {reporting_years[1]}"
+    week_label = f"(Week {reporting_week})"
+    stem, year_count = REPORT_YEAR_PATTERN.subn(year_label, stem, count=1)
+    # The pattern may absorb the space before an unbracketed "Week", so put
+    # one back; repeated spaces are collapsed at the end.
+    stem, week_count = re.subn(
+        REPORT_WEEK_PATTERN, f" {week_label}", stem, count=1, flags=re.I
+    )
+    if week_count == 0:
+        stem = f"{stem} {week_label}"
     if year_count == 0:
-        week_match = re.search(
-            r"\(?\bWeek\s*\d+\b\s*\)?", updated, flags=re.I
-        )
-        if week_match is not None:
-            updated = (
-                updated[: week_match.start()].rstrip()
-                + f" {year_label} "
-                + updated[week_match.start() :].lstrip()
-            )
-        else:
-            updated = f"{updated} {year_label}"
-    return updated + ".xlsx"
+        position = stem.rindex(week_label)
+        stem = f"{stem[:position].rstrip()} {year_label} {week_label}{stem[position + len(week_label):]}"
+    return re.sub(r"\s+", " ", stem).strip() + ".xlsx"
 
 
 DELIVEROO_RAW_SOURCE_MAP = {
